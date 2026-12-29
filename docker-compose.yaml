@@ -8,7 +8,7 @@ services:
     build:
       args:
         # Pinned to the version the plugin was tested with; CI overrides it.
-        grafana_version: ${GRAFANA_VERSION:-13.3.1}
+        grafana_version: ${GRAFANA_VERSION:-13.4.1}
     # Local by default: the dev image grants anonymous Admin. To expose the
     # stack, set BIND_ADDRESS, ANONYMOUS_AUTH_ENABLED=false and
     # GRAFANA_ADMIN_PASSWORD (see devenv/README.md).

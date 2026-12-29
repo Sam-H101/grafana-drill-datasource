@@ -57,7 +57,7 @@ test('Drill stopping mid-query gives a clean error in the panel', async ({ panel
   expect(body.results.A.errorSource).toBe('downstream');
   // Well inside the 60 s query timeout.
   expect(elapsed).toBeLessThan(55);
-  const message = page.getByText(/closed the connection|Cannot reach Drill/).first();
+  const message = page.getByText(/closed the connection|Cannot reach Drill/).filter({ visible: true }).first();
   await message.scrollIntoViewIfNeeded();
   await expect(message).toBeVisible();
   await shot(page, 'm4-hardening', 'drill-stopped');

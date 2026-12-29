@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.3 (2026-12-28)
+
+### Fixed
+
+- Ctrl+Enter ran the wrong query when a panel had more than one. The shortcut
+  was registered for the whole page, so the last editor on it handled every
+  press; it is now bound to the editor that has focus.
+
+### Changed
+
+- Built with Go 1.27.5 and golang.org/x/net 0.65.0, which fix known
+  vulnerabilities.
+- Releases carry the Grafana community signature.
+- Dependencies updated: Grafana packages and dev image 13.4.1, plugin SDK
+  0.303.3, and the newest build tooling (eslint 9.39, webpack 5.114,
+  Playwright 1.66, sass 2, golangci-lint 2.16).
+
 ## 0.1.2 (2026-11-21)
 
 ### Changed

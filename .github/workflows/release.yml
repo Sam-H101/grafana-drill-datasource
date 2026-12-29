@@ -43,10 +43,12 @@ jobs:
             exit 1
           fi
 
-      - uses: grafana/plugin-actions/build-plugin@build-plugin/v2.0.2
+      - uses: grafana/plugin-actions/build-plugin@build-plugin/v3.0.0
         with:
           policy_token: ${{ (vars.GRAFANA_SIGN_RELEASES == 'true' || vars.GRAFANA_ROOT_URLS != '') && secrets.GRAFANA_ACCESS_POLICY_TOKEN || '' }}
           sign_root_urls: ${{ vars.GRAFANA_ROOT_URLS }}
           attestation: true
-          go-version: '1.26'
+          # Pinned: the catalogue review rejects known-vulnerable toolchains, so
+          # a floating minor could ship an old patch. Keep it equal to go.mod.
+          go-version: '1.27.5'
           node-version: '24'
