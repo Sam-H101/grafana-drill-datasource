@@ -183,7 +183,7 @@ func TestQueryErrors(t *testing.T) {
 		// query may still be running, with the reason.
 		{"timeout, cancel fails", &fakeServer{body: longResult, delay: 2 * time.Second, profiles: http.StatusServiceUnavailable}, `{"rawSql":"x"}`,
 			func(s *models.Settings) { s.Timeout = 100 * time.Millisecond },
-			"cancelling it on Drill failed (drill returned HTTP 503). It may still be running on Drill.", backend.StatusTimeout},
+			"cancelling it on Drill failed (drill returned HTTP 503). The plugin keeps trying for another 60 seconds; if the query is still listed on Drill's profiles page after that, cancel it there.", backend.StatusTimeout},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -70,11 +70,12 @@ func (d *Datasource) explain(err error) problem {
 	case errors.As(err, &cerr):
 		// Grafana has given up on the query, but Drill may still be running it: say so, with the reason, so
 		// someone can look for it in Drill's profiles instead of assuming it stopped.
-		why := cerr.Cause.Error()
+		tail := fmt.Sprintf("cancelling it on Drill failed (%s). The plugin keeps trying for another %d seconds; if the query is still listed on Drill's profiles page after that, cancel it there.",
+			cerr.Cause.Error(), int(cerr.RetryFor.Seconds()))
 		if errors.Is(err, context.DeadlineExceeded) {
-			return problem{backend.StatusTimeout, fmt.Sprintf("The query did not finish within %d seconds, and cancelling it on Drill failed (%s). It may still be running on Drill.", d.timeoutSeconds(), why), true}
+			return problem{backend.StatusTimeout, fmt.Sprintf("The query did not finish within %d seconds, and %s", d.timeoutSeconds(), tail), true}
 		}
-		return problem{backend.StatusTimeout, "The query was cancelled, but cancelling it on Drill failed (" + why + "). It may still be running on Drill.", true}
+		return problem{backend.StatusTimeout, "The query was cancelled, but " + tail, true}
 	case errors.Is(err, context.DeadlineExceeded):
 		return problem{backend.StatusTimeout, fmt.Sprintf("The query did not finish within %d seconds and was cancelled on Drill.", d.timeoutSeconds()), true}
 	case errors.Is(err, drill.ErrCanceled), errors.Is(err, context.Canceled):

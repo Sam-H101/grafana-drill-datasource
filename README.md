@@ -118,9 +118,11 @@ Drill's error message is shown in the panel, for example
 `PARSE ERROR: ... SQL Query: SELEC 1 ^`. When a query passes the timeout, or
 Grafana no longer needs it (the dashboard was closed or the time range
 changed), the plugin cancels it on Drill as well, so it stops using Drill's
-resources. If that cancellation fails, for example because Drill's profiles
-endpoint answers with an error, the panel says so and that the query may still
-be running on Drill, so you can look for it in Drill's query profiles.
+resources. If that cancellation fails, for example because Drill's web server
+answers with an error, the panel says so, and the plugin keeps trying for
+another minute in the background and logs the outcome. Drill has no harder way
+to stop a query than its cancel endpoint: if the query is still listed on
+Drill's profiles page after that, cancel it there.
 
 ## Template variables
 

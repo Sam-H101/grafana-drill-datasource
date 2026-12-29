@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +25,7 @@ type fakeDrill struct {
 	pass     string
 	slow     chan struct{} // if set, /query.json blocks until closed or the client goes away
 	response string        // body for /query.json; default employees fixture
-	profiles int           // if set, /profiles.json answers with this status and no body
+	profiles atomic.Int32  // if set, /profiles.json answers with this status and no body
 
 	mu         sync.Mutex
 	lastBody   wireRequest
@@ -114,8 +115,8 @@ func (f *fakeDrill) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b, _ := os.ReadFile("testdata/employees.json")
 		_, _ = w.Write(b)
 	case r.URL.Path == "/profiles.json":
-		if f.profiles != 0 {
-			w.WriteHeader(f.profiles)
+		if st := f.profiles.Load(); st != 0 {
+			w.WriteHeader(int(st))
 			return
 		}
 		f.mu.Lock()
@@ -284,15 +285,45 @@ func TestContextCancelCancelsOnDrill(t *testing.T) {
 	}
 }
 
+// recLog records what the client logs.
+type recLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *recLog) Info(msg string, args ...any) { l.add("INFO", msg, args) }
+func (l *recLog) Warn(msg string, args ...any) { l.add("WARN", msg, args) }
+func (l *recLog) add(level, msg string, args []any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, level+" "+msg+" "+fmt.Sprint(args...))
+}
+func (l *recLog) joined() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
+// fastCancelRetries makes the background cancel retry finish within a test.
+func fastCancelRetries(t *testing.T) {
+	t.Helper()
+	f, i, m := cancelRetryFor, cancelRetryInterval, cancelRetryMaxInterval
+	cancelRetryFor, cancelRetryInterval, cancelRetryMaxInterval = 400*time.Millisecond, 20*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { cancelRetryFor, cancelRetryInterval, cancelRetryMaxInterval = f, i, m })
+}
+
 // The timeout passes and then the cancel itself fails (/profiles.json gives
-// 503): the error must say so, because the query may still be running on
-// Drill, while still counting as a cancelled, timed-out query.
+// 503 for good): the error must say so, because the query may still be
+// running on Drill, while still counting as a cancelled, timed-out query. The
+// background retries give up after cancelRetryFor and a warning is logged.
 func TestCancelFailureIsReported(t *testing.T) {
+	fastCancelRetries(t)
 	f, srv := newFake(t, AuthNone)
 	f.slow = make(chan struct{})
 	defer close(f.slow)
-	f.profiles = http.StatusServiceUnavailable
-	c := newClient(t, srv, Config{})
+	f.profiles.Store(http.StatusServiceUnavailable)
+	lg := &recLog{}
+	c := newClient(t, srv, Config{Logger: lg})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -302,16 +333,50 @@ func TestCancelFailureIsReported(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	var he *HTTPError
-	if !errors.As(cf.Cause, &he) || he.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("cause = %v", cf.Cause)
+	if !errors.As(cf.Cause, &he) || he.StatusCode != http.StatusServiceUnavailable || cf.RetryFor != cancelRetryFor {
+		t.Fatalf("cause = %v, retry for %s", cf.Cause, cf.RetryFor)
 	}
 	if !strings.Contains(err.Error(), "cancelling it on drill failed") || !strings.Contains(err.Error(), "503") {
 		t.Fatalf("err = %v", err)
+	}
+	c.waitCancels()
+	if lg := lg.joined(); !strings.Contains(lg, "WARN Could not cancel a Drill query") || !strings.Contains(lg, "503") || strings.Contains(lg, "SELECT") {
+		t.Fatalf("log = %q", lg)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.cancelled) != 0 {
 		t.Fatalf("cancelled = %v", f.cancelled)
+	}
+}
+
+// Drill's web server is back a moment after the first cancel failed: the
+// background retry cancels the query and says so in the log.
+func TestCancelIsRetriedInBackground(t *testing.T) {
+	fastCancelRetries(t)
+	f, srv := newFake(t, AuthNone)
+	f.slow = make(chan struct{})
+	defer close(f.slow)
+	f.profiles.Store(http.StatusServiceUnavailable)
+	lg := &recLog{}
+	c := newClient(t, srv, Config{Logger: lg})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := c.Query(ctx, QueryRequest{SQL: "SELECT slow"})
+	var cf *CancelFailedError
+	if !errors.As(err, &cf) {
+		t.Fatalf("err = %v", err)
+	}
+	f.profiles.Store(0) // Drill answers again
+	c.waitCancels()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.cancelled) != 1 || f.cancelled[0] != "15000000-0000-0000-0000-000000000001" {
+		t.Fatalf("cancelled = %v", f.cancelled)
+	}
+	if lg := lg.joined(); !strings.Contains(lg, "INFO Drill query stopped after retrying the cancel") || strings.Contains(lg, "WARN") {
+		t.Fatalf("log = %q", lg)
 	}
 }
 

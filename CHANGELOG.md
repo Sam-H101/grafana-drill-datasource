@@ -7,7 +7,8 @@
 - A query that passed the timeout, or that Grafana cancelled, and that then
   could not be cancelled on Drill was reported as a plain cancellation. The
   error now says the cancellation failed and why, because the query may still
-  be running on Drill.
+  be running on Drill, and the plugin keeps trying to cancel it for another
+  minute in the background, logging how that ended.
 
 ## 0.1.3 (2026-12-28)
 

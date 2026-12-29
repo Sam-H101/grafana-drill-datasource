@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 var (
@@ -25,10 +26,12 @@ var (
 // connection does not stop a query (notes section 10), so this is worth
 // telling apart from a plain cancellation. It wraps the cancellation error, so
 // errors.Is still reports ErrCanceled and the context error; Cause says why
-// the cancel failed.
+// the cancel failed, and the client keeps retrying the cancel in the
+// background for RetryFor.
 type CancelFailedError struct {
-	Err   error
-	Cause error
+	Err      error
+	Cause    error
+	RetryFor time.Duration
 }
 
 func (e *CancelFailedError) Error() string {
