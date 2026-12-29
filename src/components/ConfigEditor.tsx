@@ -5,7 +5,7 @@ import {
   onUpdateDatasourceSecureJsonDataOption,
   updateDatasourcePluginResetOption,
 } from '@grafana/data';
-import { Banner, Field, Input, RadioButtonGroup, SecretInput, SecretTextArea, Stack, Switch, Text } from '@grafana/ui';
+import { Alert, Banner, Field, Input, RadioButtonGroup, SecretInput, SecretTextArea, Stack, Switch, Text } from '@grafana/ui';
 import { AuthMode, DrillOptions, DrillSecureJsonData } from '../types';
 
 type Props = DataSourcePluginOptionsEditorProps<DrillOptions, DrillSecureJsonData>;
@@ -17,6 +17,29 @@ const authOptions: Array<{ label: string; value: AuthMode; description: string }
 ];
 
 const WIDTH = 50;
+
+/**
+ * A warning banner that works on every Grafana this plugin supports. At runtime `@grafana/ui` is the host
+ * Grafana's own copy, not the npm package: Grafana 13.4 added `Banner` and deprecated `Alert` (which it now
+ * renders as a Banner), while 13.2 and 13.3 have no `Banner` at all, so the import is undefined there.
+ */
+function Warning({ title, children }: { title: string; children: React.ReactNode }) {
+  const banner: typeof Banner | undefined = Banner;
+  if (banner) {
+    const B = banner;
+    return (
+      <B variant="warning" icon="exclamation-triangle" title={title}>
+        {children}
+      </B>
+    );
+  }
+  return (
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- the only option before Grafana 13.4
+    <Alert severity="warning" title={title}>
+      {children}
+    </Alert>
+  );
+}
 
 export function ConfigEditor(props: Props) {
   const { options, onOptionsChange } = props;
@@ -97,10 +120,10 @@ export function ConfigEditor(props: Props) {
               />
             </Field>
             {plainHttpWithCredentials && (
-              <Banner variant="warning" icon="exclamation-triangle" title="Credentials over plain HTTP">
+              <Warning title="Credentials over plain HTTP">
                 The URL uses http://, so the password is sent unencrypted. Use https:// unless Grafana and Drill share a
                 trusted network.
-              </Banner>
+              </Warning>
             )}
           </>
         )}
