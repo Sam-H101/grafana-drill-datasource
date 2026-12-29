@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A query that passed the timeout, or that Grafana cancelled, and that then
+  could not be cancelled on Drill was reported as a plain cancellation. The
+  error now says the cancellation failed and why, because the query may still
+  be running on Drill.
+
 ## 0.1.3 (2026-12-28)
 
 ### Fixed

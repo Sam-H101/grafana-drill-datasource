@@ -127,8 +127,11 @@ func (c *Client) Query(ctx context.Context, req QueryRequest) (*Result, error) {
 	if err != nil && ctx.Err() != nil {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
 		defer cancel()
-		_ = c.cancelByTag(cctx, tag)
-		return nil, fmt.Errorf("%w: %w", ErrCanceled, ctx.Err())
+		cancelled := fmt.Errorf("%w: %w", ErrCanceled, ctx.Err())
+		if cerr := c.cancelByTag(cctx, tag); cerr != nil {
+			return nil, &CancelFailedError{Err: cancelled, Cause: cerr}
+		}
+		return nil, cancelled
 	}
 	var qe *QueryError
 	if errors.As(err, &qe) {
@@ -245,7 +248,11 @@ func isRetryableProfileErr(err error) bool {
 
 // cancelByTag finds the running query whose text starts with the tag comment
 // and cancels it (notes section 10). It retries briefly because a query
-// cancelled right after submission may not be listed yet.
+// cancelled right after submission may not be listed yet. A query that is
+// not listed after that has finished, failed or was never admitted, so there
+// is nothing left to cancel and that is not an error. Anything else (the
+// profile list or the cancel request failing) is, because the query may still
+// be running.
 func (c *Client) cancelByTag(ctx context.Context, tag string) error {
 	prefix := "/* " + tag + " */"
 	for attempt := 0; attempt < 3; attempt++ {
@@ -276,7 +283,7 @@ func (c *Client) cancelByTag(ctx context.Context, tag string) error {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	return errors.New("query not found among running queries")
+	return nil
 }
 
 // Version returns the Drillbit's version from sys.version.

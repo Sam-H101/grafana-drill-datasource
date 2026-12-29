@@ -24,6 +24,7 @@ type fakeDrill struct {
 	pass     string
 	slow     chan struct{} // if set, /query.json blocks until closed or the client goes away
 	response string        // body for /query.json; default employees fixture
+	profiles int           // if set, /profiles.json answers with this status and no body
 
 	mu         sync.Mutex
 	lastBody   wireRequest
@@ -113,6 +114,10 @@ func (f *fakeDrill) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b, _ := os.ReadFile("testdata/employees.json")
 		_, _ = w.Write(b)
 	case r.URL.Path == "/profiles.json":
+		if f.profiles != 0 {
+			w.WriteHeader(f.profiles)
+			return
+		}
 		f.mu.Lock()
 		var list struct {
 			RunningQueries []map[string]string `json:"runningQueries"`
@@ -276,6 +281,60 @@ func TestContextCancelCancelsOnDrill(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.cancelled) != 1 || f.cancelled[0] != "15000000-0000-0000-0000-000000000001" {
 		t.Fatalf("cancelled = %v", f.cancelled)
+	}
+}
+
+// The timeout passes and then the cancel itself fails (/profiles.json gives
+// 503): the error must say so, because the query may still be running on
+// Drill, while still counting as a cancelled, timed-out query.
+func TestCancelFailureIsReported(t *testing.T) {
+	f, srv := newFake(t, AuthNone)
+	f.slow = make(chan struct{})
+	defer close(f.slow)
+	f.profiles = http.StatusServiceUnavailable
+	c := newClient(t, srv, Config{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := c.Query(ctx, QueryRequest{SQL: "SELECT slow"})
+	var cf *CancelFailedError
+	if !errors.As(err, &cf) || !errors.Is(err, ErrCanceled) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	var he *HTTPError
+	if !errors.As(cf.Cause, &he) || he.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("cause = %v", cf.Cause)
+	}
+	if !strings.Contains(err.Error(), "cancelling it on drill failed") || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("err = %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.cancelled) != 0 {
+		t.Fatalf("cancelled = %v", f.cancelled)
+	}
+}
+
+// A query that is not listed as running any more has nothing to cancel: that
+// is an ordinary cancellation, not a failed one.
+func TestCancelOfUnlistedQueryIsNotAFailure(t *testing.T) {
+	f, srv := newFake(t, AuthNone)
+	f.slow = make(chan struct{})
+	defer close(f.slow)
+	c := newClient(t, srv, Config{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		f.mu.Lock()
+		f.running = map[string]string{} // Drill finished it on its own
+		f.mu.Unlock()
+	}()
+	_, err := c.Query(ctx, QueryRequest{SQL: "SELECT slow"})
+	var cf *CancelFailedError
+	if errors.As(err, &cf) || !errors.Is(err, ErrCanceled) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

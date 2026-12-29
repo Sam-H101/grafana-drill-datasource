@@ -19,6 +19,24 @@ var (
 	ErrConnectionClosed = errors.New("drill closed the connection before the response was complete")
 )
 
+// CancelFailedError is a query that was given up on (the timeout passed, or
+// Grafana no longer wanted it) but could not be cancelled on the Drill side,
+// so it may still be running there and using Drill's resources. Closing the
+// connection does not stop a query (notes section 10), so this is worth
+// telling apart from a plain cancellation. It wraps the cancellation error, so
+// errors.Is still reports ErrCanceled and the context error; Cause says why
+// the cancel failed.
+type CancelFailedError struct {
+	Err   error
+	Cause error
+}
+
+func (e *CancelFailedError) Error() string {
+	return e.Err.Error() + "; cancelling it on drill failed: " + e.Cause.Error()
+}
+
+func (e *CancelFailedError) Unwrap() error { return e.Err }
+
 // QueryError is a query Drill accepted and then failed (syntax error, unknown
 // table, failed cast...). Message is Drill's short error text.
 type QueryError struct {

@@ -26,12 +26,21 @@ type problem struct {
 	downstream bool
 }
 
+// timeoutSeconds is the configured query timeout for messages; 0 before the settings are known.
+func (d *Datasource) timeoutSeconds() int {
+	if d.settings == nil {
+		return 0
+	}
+	return int(d.settings.Timeout.Seconds())
+}
+
 // explain turns any error from settings, macros or the Drill client into a
 // message for the panel or the health check. Messages never contain
 // credentials (the URL may not carry any) or Java stack traces.
 func (d *Datasource) explain(err error) problem {
 	var (
 		qerr    *drill.QueryError
+		cerr    *drill.CancelFailedError
 		herr    *drill.HTTPError
 		macErr  *macros.Error
 		netErr  net.Error
@@ -58,12 +67,16 @@ func (d *Datasource) explain(err error) problem {
 		return problem{backend.StatusUnauthorized, "Drill rejected the credentials. Check the username, password and authentication mode (Basic needs BASIC in drill.exec.http.auth.mechanisms).", true}
 	case errors.As(err, &qerr):
 		return problem{backend.StatusBadRequest, qerr.Message, true}
-	case errors.Is(err, context.DeadlineExceeded):
-		secs := 0
-		if d.settings != nil {
-			secs = int(d.settings.Timeout.Seconds())
+	case errors.As(err, &cerr):
+		// Grafana has given up on the query, but Drill may still be running it: say so, with the reason, so
+		// someone can look for it in Drill's profiles instead of assuming it stopped.
+		why := cerr.Cause.Error()
+		if errors.Is(err, context.DeadlineExceeded) {
+			return problem{backend.StatusTimeout, fmt.Sprintf("The query did not finish within %d seconds, and cancelling it on Drill failed (%s). It may still be running on Drill.", d.timeoutSeconds(), why), true}
 		}
-		return problem{backend.StatusTimeout, fmt.Sprintf("The query did not finish within %d seconds and was cancelled on Drill.", secs), true}
+		return problem{backend.StatusTimeout, "The query was cancelled, but cancelling it on Drill failed (" + why + "). It may still be running on Drill.", true}
+	case errors.Is(err, context.DeadlineExceeded):
+		return problem{backend.StatusTimeout, fmt.Sprintf("The query did not finish within %d seconds and was cancelled on Drill.", d.timeoutSeconds()), true}
 	case errors.Is(err, drill.ErrCanceled), errors.Is(err, context.Canceled):
 		return problem{backend.StatusTimeout, "The query was cancelled.", true}
 	case errors.Is(err, drill.ErrResponseTooLarge):
