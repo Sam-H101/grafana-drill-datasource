@@ -10,9 +10,12 @@
 
 ### Changed
 
-- Built with Go 1.26.12 and golang.org/x/net 0.65.0, which fix known
+- Built with Go 1.27.5 and golang.org/x/net 0.65.0, which fix known
   vulnerabilities.
 - Releases carry the Grafana community signature.
+- Dependencies updated: Grafana packages and dev image 13.4.1, plugin SDK
+  0.303.3, and the newest build tooling (eslint 9.39, webpack 5.114,
+  Playwright 1.66, sass 2, golangci-lint 2.16).
 
 ## 0.1.2 (2026-11-21)
 

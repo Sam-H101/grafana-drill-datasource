@@ -5,7 +5,7 @@ import {
   onUpdateDatasourceSecureJsonDataOption,
   updateDatasourcePluginResetOption,
 } from '@grafana/data';
-import { Alert, Field, Input, RadioButtonGroup, SecretInput, SecretTextArea, Stack, Switch, Text } from '@grafana/ui';
+import { Banner, Field, Input, RadioButtonGroup, SecretInput, SecretTextArea, Stack, Switch, Text } from '@grafana/ui';
 import { AuthMode, DrillOptions, DrillSecureJsonData } from '../types';
 
 type Props = DataSourcePluginOptionsEditorProps<DrillOptions, DrillSecureJsonData>;
@@ -97,10 +97,10 @@ export function ConfigEditor(props: Props) {
               />
             </Field>
             {plainHttpWithCredentials && (
-              <Alert severity="warning" title="Credentials over plain HTTP">
+              <Banner variant="warning" icon="exclamation-triangle" title="Credentials over plain HTTP">
                 The URL uses http://, so the password is sent unencrypted. Use https:// unless Grafana and Drill share a
                 trusted network.
-              </Alert>
+              </Banner>
             )}
           </>
         )}

@@ -3,15 +3,15 @@
 # host. See devenv/README.md.
 
 # Go: match the version CI uses (go.mod's `go` line), latest patch.
-FROM golang:1.26-bookworm AS go
+FROM golang:1.27-bookworm AS go
 
 FROM node:24-bookworm
 
 COPY --from=go /usr/local/go /usr/local/go
 
 ARG MAGE_VERSION=v1.17.2
-ARG GOLANGCI_LINT_VERSION=v2.15.0
-ARG PLAYWRIGHT_VERSION=1.65.1
+ARG GOLANGCI_LINT_VERSION=v2.16.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 ARG UID=1000
 ARG GID=1000
 
