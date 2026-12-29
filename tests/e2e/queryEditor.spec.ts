@@ -131,7 +131,8 @@ test('a Drill error is shown with its message and flagged as downstream', async 
   expect(body.results.A.error).toContain('PARSE ERROR');
   expect(body.results.A.error).not.toContain('grafana-query');
   expect(body.results.A.errorSource).toBe('downstream');
-  const message = page.getByText(/PARSE ERROR/).first();
+  // Grafana nightly (13.5) also puts the message in a hidden aria-description span, first in the DOM.
+  const message = page.getByText(/PARSE ERROR/).filter({ visible: true }).first();
   await message.scrollIntoViewIfNeeded();
   await expect(message).toBeVisible();
   await shot(page, 'm2-query', 'drill-error');
@@ -142,7 +143,7 @@ test('macro mistakes are reported before reaching Drill', async ({ panelEditPage
   const resp = await runSql(page, panelEditPage, 'SELECT * FROM cp.`employee.json` WHERE $__timeFilter(hire_date');
   const body = await resp.json();
   expect(body.results.A.error).toContain('macro $__timeFilter: missing closing parenthesis');
-  await expect(page.getByText('missing closing parenthesis').first()).toBeVisible();
+  await expect(page.getByText('missing closing parenthesis').filter({ visible: true }).first()).toBeVisible();
 });
 
 test('editor suggests schemas and tables from Drill, and the schema picker lists schemas', async ({
