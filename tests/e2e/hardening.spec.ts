@@ -83,6 +83,8 @@ test('a cancel that fails on Drill is reported, then retried until it lands', as
     url: process.env.DRILL_FLAKY_URL ?? 'http://drill-flaky:8047',
     jsonData: { authMode: 'none', timeoutSeconds: 5, autoLimit: 10000 },
   });
+  // Wide enough for the error text under the editor to read in the screenshot.
+  await page.setViewportSize({ width: 1600, height: 1000 });
   // The open page loaded its data source list before this one existed.
   await page.reload();
   const panelEditPage = await dashboardPage.addPanel();
