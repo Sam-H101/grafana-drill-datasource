@@ -74,6 +74,22 @@ services:
       retries: 30
       start_period: 30s
 
+  # Drill behind a proxy whose /profiles.json answers 503 for a while after the
+  # first query (devenv/drill/flaky/proxy.py), for
+  # devenv/app-test-cancel-failure.sh. Only started with --profile flaky.
+  drill-flaky:
+    profiles: ['flaky']
+    image: python:3.13-alpine
+    command: ['python3', '-u', '/devenv/proxy.py']
+    environment:
+      UPSTREAM: http://drill:8047
+      FAIL_PROFILES_FOR: '12'
+    volumes:
+      - ./devenv/drill/flaky/proxy.py:/devenv/proxy.py:ro
+    depends_on:
+      drill:
+        condition: service_healthy
+
   toolbox:
     profiles: ['tools']
     build:

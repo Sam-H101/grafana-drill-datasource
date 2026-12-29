@@ -157,6 +157,11 @@ cancellation looks it up in `runningQueries` of `GET /profiles.json` (whose
 `query` field starts with the submitted text, truncated at about 150
 characters) and cancels that ID.
 
+There is no harder stop than this endpoint: cancellation is cooperative
+(the query goes to CANCELLATION_REQUESTED until its fragments stop) and there
+is no `KILL` in Drill SQL. If the first cancel fails, the plugin retries it in
+the background for a minute.
+
 ## 11. Large results
 
 300,300 rows of three columns: 17.4 MB response, 0.5 s. `autoLimit: 1000` on

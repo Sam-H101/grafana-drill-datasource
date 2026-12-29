@@ -39,6 +39,24 @@ const (
 	tagPrefix         = "grafana-query:"
 )
 
+// When the first cancel fails, the client keeps trying in the background for
+// cancelRetryFor, starting cancelRetryInterval apart and backing off to
+// cancelRetryMaxInterval. Drill has no harder way to stop a query than its
+// cancel endpoint (notes section 10), so trying longer is all that is left
+// when its web server is briefly unavailable. Variables so tests can shorten them.
+var (
+	cancelRetryFor         = time.Minute
+	cancelRetryInterval    = 2 * time.Second
+	cancelRetryMaxInterval = 10 * time.Second
+)
+
+// Logger is the part of the SDK's logger the client uses. Messages carry a
+// query's tag, never its text.
+type Logger interface {
+	Info(msg string, args ...any)
+	Warn(msg string, args ...any)
+}
+
 // Config configures a Client.
 type Config struct {
 	BaseURL         string
@@ -48,6 +66,8 @@ type Config struct {
 	ImpersonateUser string
 	// MaxResponseBytes caps a query response; 0 means DefaultMaxResponseBytes.
 	MaxResponseBytes int64
+	// Logger, if set, gets a line when a background cancel retry ends.
+	Logger Logger
 }
 
 // Client talks to one Drill web endpoint. It is safe for concurrent use.
@@ -58,6 +78,7 @@ type Client struct {
 
 	sessionMu sync.Mutex
 	session   []*http.Cookie // form login cookies
+	cancels   sync.WaitGroup // background cancel retries
 }
 
 // QueryRequest is one SQL statement to run.
@@ -127,8 +148,12 @@ func (c *Client) Query(ctx context.Context, req QueryRequest) (*Result, error) {
 	if err != nil && ctx.Err() != nil {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
 		defer cancel()
-		_ = c.cancelByTag(cctx, tag)
-		return nil, fmt.Errorf("%w: %w", ErrCanceled, ctx.Err())
+		cancelled := fmt.Errorf("%w: %w", ErrCanceled, ctx.Err())
+		if cerr := c.cancelByTag(cctx, tag); cerr != nil {
+			c.retryCancel(tag, cerr)
+			return nil, &CancelFailedError{Err: cancelled, Cause: cerr, RetryFor: cancelRetryFor}
+		}
+		return nil, cancelled
 	}
 	var qe *QueryError
 	if errors.As(err, &qe) {
@@ -243,9 +268,52 @@ func isRetryableProfileErr(err error) bool {
 	return errors.As(err, &he) && (he.StatusCode == http.StatusNotFound || he.StatusCode >= 500)
 }
 
+// retryCancel keeps trying to cancel a query whose first cancel failed, in
+// the background, because the caller has already been told and nothing stops
+// the query on Drill otherwise. It ends when the query is cancelled or no
+// longer listed, or after cancelRetryFor, and logs how it ended.
+func (c *Client) retryCancel(tag string, first error) {
+	c.cancels.Add(1)
+	go func() {
+		defer c.cancels.Done()
+		start := time.Now()
+		last := first
+		for wait := cancelRetryInterval; time.Since(start) < cancelRetryFor; wait = min(2*wait, cancelRetryMaxInterval) {
+			time.Sleep(wait)
+			cctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
+			last = c.cancelByTag(cctx, tag)
+			cancel()
+			if last == nil {
+				c.log().Info("Drill query stopped after retrying the cancel", "tag", tag, "after", time.Since(start).Round(time.Second).String())
+				return
+			}
+		}
+		c.log().Warn("Could not cancel a Drill query; it may still be running there", "tag", tag, "triedFor", cancelRetryFor.String(), "error", last.Error())
+	}()
+}
+
+// waitCancels blocks until every background cancel retry has ended (tests).
+func (c *Client) waitCancels() { c.cancels.Wait() }
+
+func (c *Client) log() Logger {
+	if c.cfg.Logger != nil {
+		return c.cfg.Logger
+	}
+	return noLogger{}
+}
+
+type noLogger struct{}
+
+func (noLogger) Info(string, ...any) {}
+func (noLogger) Warn(string, ...any) {}
+
 // cancelByTag finds the running query whose text starts with the tag comment
 // and cancels it (notes section 10). It retries briefly because a query
-// cancelled right after submission may not be listed yet.
+// cancelled right after submission may not be listed yet. A query that is
+// not listed after that has finished, failed or was never admitted, so there
+// is nothing left to cancel and that is not an error. Anything else (the
+// profile list or the cancel request failing) is, because the query may still
+// be running.
 func (c *Client) cancelByTag(ctx context.Context, tag string) error {
 	prefix := "/* " + tag + " */"
 	for attempt := 0; attempt < 3; attempt++ {
@@ -276,7 +344,7 @@ func (c *Client) cancelByTag(ctx context.Context, tag string) error {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	return errors.New("query not found among running queries")
+	return nil
 }
 
 // Version returns the Drillbit's version from sys.version.

@@ -67,6 +67,7 @@ func NewDatasource(ctx context.Context, s backend.DataSourceInstanceSettings) (i
 		Username:        settings.Username,
 		Password:        settings.Password,
 		ImpersonateUser: settings.ImpersonateUser,
+		Logger:          backend.Logger,
 	}, hc)
 	if err != nil {
 		return &Datasource{settingsErr: fmt.Errorf("%w: %w", models.ErrInvalidSettings, err)}, nil

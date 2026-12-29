@@ -25,6 +25,7 @@ const longResult = `{"queryId":"q","columns":["time","gender","c"],"metadata":["
 type fakeServer struct {
 	body     string
 	status   int
+	profiles int // if set, /profiles.json answers with this status
 	lastSQL  atomic.Value
 	inFlight atomic.Int32
 	maxSeen  atomic.Int32
@@ -61,6 +62,10 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, f.body)
 	case "/profiles.json":
+		if f.profiles != 0 {
+			w.WriteHeader(f.profiles)
+			return
+		}
 		_, _ = io.WriteString(w, `{"runningQueries":[]}`)
 	default:
 		http.NotFound(w, r)
@@ -173,7 +178,12 @@ func TestQueryErrors(t *testing.T) {
 			func(s *models.Settings) { s.AuthMode = models.AuthBasic }, "rejected the credentials", backend.StatusUnauthorized},
 		{"server error", &fakeServer{status: http.StatusInternalServerError}, `{"rawSql":"x"}`, nil, "HTTP 500", backend.StatusBadGateway},
 		{"timeout", &fakeServer{body: longResult, delay: 2 * time.Second}, `{"rawSql":"x"}`,
-			func(s *models.Settings) { s.Timeout = 100 * time.Millisecond }, "did not finish within", backend.StatusTimeout},
+			func(s *models.Settings) { s.Timeout = 100 * time.Millisecond }, "seconds and was cancelled on Drill.", backend.StatusTimeout},
+		// The cancel after the timeout fails too (Drill's profiles endpoint is down): the message must say the
+		// query may still be running, with the reason.
+		{"timeout, cancel fails", &fakeServer{body: longResult, delay: 2 * time.Second, profiles: http.StatusServiceUnavailable}, `{"rawSql":"x"}`,
+			func(s *models.Settings) { s.Timeout = 100 * time.Millisecond },
+			"cancelling it on Drill failed (drill returned HTTP 503). The plugin keeps trying for another 60 seconds; if the query is still listed on Drill's profiles page after that, cancel it there.", backend.StatusTimeout},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

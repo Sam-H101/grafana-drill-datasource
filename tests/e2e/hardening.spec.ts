@@ -63,3 +63,76 @@ test('Drill stopping mid-query gives a clean error in the panel', async ({ panel
   await shot(page, 'm4-hardening', 'drill-stopped');
   console.log(`error after ${elapsed.toFixed(1)}s: ${error}`);
 });
+
+// Run by devenv/app-test-cancel-failure.sh, which puts a proxy in front of
+// Drill whose /profiles.json answers 503 for a while after the first query.
+// Skipped otherwise.
+test('a cancel that fails on Drill is reported, then retried until it lands', async ({
+  createDataSource,
+  dashboardPage,
+  page,
+  request,
+}) => {
+  test.skip(!process.env.DRILL_CANCEL_FAIL_TEST, 'run through devenv/app-test-cancel-failure.sh');
+  test.setTimeout(180_000);
+  const name = `Drill behind a flaky proxy ${Date.now()}`;
+  const ds = await createDataSource({
+    type: TYPE,
+    name,
+    access: 'proxy',
+    url: process.env.DRILL_FLAKY_URL ?? 'http://drill-flaky:8047',
+    jsonData: { authMode: 'none', timeoutSeconds: 5, autoLimit: 10000 },
+  });
+  // Wide enough for the error text under the editor to read in the screenshot.
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  // The open page loaded its data source list before this one existed.
+  await page.reload();
+  const panelEditPage = await dashboardPage.addPanel();
+  await panelEditPage.datasource.set(name);
+  const row = panelEditPage.getQueryEditorRow('A');
+  await row.locator('.monaco-editor').first().click();
+  await page.keyboard.press('ControlOrMeta+A');
+  // The marker keeps the query recognisable in Drill's profile list, which
+  // truncates the text; the join runs for hours if nothing stops it.
+  const marker = `cancel_demo_${Date.now()}`;
+  await page.keyboard.insertText(
+    `SELECT COUNT(*) AS ${marker} FROM cp.\`employee.json\` a JOIN cp.\`employee.json\` b ON a.gender = b.gender ` +
+      'JOIN cp.`employee.json` c ON b.gender = c.gender JOIN cp.`employee.json` d ON c.gender = d.gender'
+  );
+  const started = Date.now();
+  const response = page.waitForResponse((r) => r.url().includes('/api/ds/query'), { timeout: 90_000 });
+  await page.keyboard.press('ControlOrMeta+Enter');
+
+  const body = await (await response).json();
+  const elapsed = (Date.now() - started) / 1000;
+  const error: string = body.results.A.error;
+  expect(error).toContain('did not finish within 5 seconds, and cancelling it on Drill failed (drill returned HTTP 503)');
+  expect(error).toContain('keeps trying for another 60 seconds');
+  expect(body.results.A.errorSource).toBe('downstream');
+  // The 5 s timeout plus one failed cancel, not the HTTP client's 20 s limit.
+  expect(elapsed).toBeGreaterThan(4);
+  expect(elapsed).toBeLessThan(15);
+  const message = page.getByText(/cancelling it on Drill failed/).filter({ visible: true }).first();
+  await message.scrollIntoViewIfNeeded();
+  await expect(message).toBeVisible();
+  await shot(page, 'm4-hardening', 'cancel-failed');
+  console.log(`error after ${elapsed.toFixed(1)}s: ${error}`);
+
+  // Once the proxy passes /profiles.json again, the background retry must
+  // cancel the query on Drill: gone from the running list, finished as cancelled.
+  const drill = process.env.DRILL_URL ?? 'http://drill:8047';
+  type Profile = { query: string; state: string };
+  await expect(async () => {
+    const profiles = await (await request.get(`${drill}/profiles.json`)).json();
+    const running = (profiles.runningQueries as Profile[]).filter((q) => q.query.includes(marker));
+    expect(running).toHaveLength(0);
+    const finished = (profiles.finishedQueries as Profile[]).filter((q) => q.query.includes(marker));
+    expect(finished).toHaveLength(1);
+    expect(finished[0].state).toMatch(/cancel/i);
+  }).toPass({ timeout: 90_000, intervals: [2_000] });
+  console.log(`cancelled on Drill ${((Date.now() - started) / 1000).toFixed(0)}s after the query started`);
+  await page.goto(`${drill}/profiles`);
+  await expect(page.getByText(marker).first()).toBeVisible();
+  await shot(page, 'm4-hardening', 'cancel-landed-on-drill');
+  await request.delete(`/api/datasources/uid/${ds.uid}`);
+});
