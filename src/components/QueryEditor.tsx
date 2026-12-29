@@ -97,8 +97,15 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
           onBlur={setSql}
           onSave={runWith}
           onEditorDidMount={(editor, monaco) => {
-            // Ctrl/Cmd+Enter runs the query.
-            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runWith(editor.getValue()));
+            // Ctrl/Cmd+Enter runs the query. addAction binds the key to this
+            // editor. addCommand binds it page-wide, so with several query rows
+            // the last editor mounted ran its own text whichever one had focus.
+            editor.addAction({
+              id: 'drill.runQuery',
+              label: 'Run query',
+              keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
+              run: (ed) => runWith(ed.getValue()),
+            });
 
             // Providers are global per language: answer only for this editor.
             completionDisposable.current?.dispose();

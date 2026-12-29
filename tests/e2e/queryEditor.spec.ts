@@ -1,14 +1,12 @@
 import { test, expect, PanelEditPage } from '@grafana/plugin-e2e';
-import type { Page, Response } from '@playwright/test';
+import type { Locator, Page, Response } from '@playwright/test';
 import { shot } from './helpers';
 
 const DS_NAME = 'Apache Drill';
 
-/** Replace the SQL in the query row's editor and run it with Ctrl+Enter. */
-async function runSql(page: Page, panelEditPage: PanelEditPage, sql: string): Promise<Response> {
-  const row = panelEditPage.getQueryEditorRow('A');
-  const editor = row.locator('.monaco-editor').first();
-  await editor.click();
+/** Replace the SQL in a query row's editor, leaving the editor focused. */
+async function pasteSql(page: Page, row: Locator, sql: string): Promise<void> {
+  await row.locator('.monaco-editor').first().click();
   await page.keyboard.press('ControlOrMeta+A');
   // Paste rather than type: typing triggers Monaco's bracket auto-closing and
   // auto-indent, which change the SQL. The page is not a secure context, so
@@ -18,10 +16,19 @@ async function runSql(page: Page, panelEditPage: PanelEditPage, sql: string): Pr
     dt.setData('text/plain', text);
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   }, sql);
+}
+
+/** The request-body text a query with this SQL carries. */
+function sqlMarker(sql: string): string {
   // Match on the first line only: Monaco sends \r\n line endings. The body is
   // JSON, so the line appears as JSON.stringify writes it (minus the end quote).
-  const firstLine = JSON.stringify(sql.split('\n')[0]).slice(0, -1);
-  const marker = `"rawSql":${firstLine}`;
+  return `"rawSql":${JSON.stringify(sql.split('\n')[0]).slice(0, -1)}`;
+}
+
+/** Replace the SQL in query row A's editor and run it with Ctrl+Enter. */
+async function runSql(page: Page, panelEditPage: PanelEditPage, sql: string): Promise<Response> {
+  await pasteSql(page, panelEditPage.getQueryEditorRow('A'), sql);
+  const marker = sqlMarker(sql);
   const response = page.waitForResponse(
     (r) => r.url().includes('/api/ds/query') && (r.request().postData() ?? '').includes(marker)
   );
@@ -89,6 +96,32 @@ test('time series query: one series per group, dashboard range applied, expanded
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText("TIMESTAMP '1994-01-01 00:00:00.000'").first()).toBeVisible();
   await shot(page, 'm2-query', 'inspector');
+});
+
+test('Ctrl+Enter runs the text of the editor that has focus when a panel has several queries', async ({
+  panelEditPage,
+  page,
+}) => {
+  await panelEditPage.datasource.set(DS_NAME);
+  await panelEditPage.setVisualization('Table');
+  const resp = await runSql(page, panelEditPage, 'SELECT 1 AS first');
+  expect(resp.ok()).toBeTruthy();
+
+  // A second row: its editor mounts last. A page-wide shortcut would make it
+  // answer Ctrl+Enter pressed in the first row, running the first row's text
+  // as it was before the edit.
+  await page.getByRole('button', { name: 'Add query' }).click();
+  const rowB = panelEditPage.getQueryEditorRow('B');
+  await expect(rowB).toBeVisible();
+  await pasteSql(page, rowB, 'SELECT 2 AS second');
+
+  await pasteSql(page, panelEditPage.getQueryEditorRow('A'), 'SELECT 3 AS third');
+  const request = page.waitForRequest((r) => r.url().includes('/api/ds/query') && r.method() === 'POST');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  const body = JSON.parse((await request).postData() ?? '{}');
+  const byRef = Object.fromEntries(body.queries.map((q: { refId: string; rawSql: string }) => [q.refId, q.rawSql]));
+  expect(byRef.A).toBe('SELECT 3 AS third');
+  expect(byRef.B).toBe('SELECT 2 AS second');
 });
 
 test('a Drill error is shown with its message and flagged as downstream', async ({ panelEditPage, page }) => {
