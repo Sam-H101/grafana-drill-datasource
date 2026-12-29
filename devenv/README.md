@@ -80,6 +80,12 @@ query is running and checks that Grafana shows a clean error well inside the
 query timeout, then restarts Drill. It needs Docker on the host, so it is not
 part of `npm run e2e` (the toolbox has no Docker socket, on purpose).
 
+`devenv/app-test-cancel-failure.sh` puts a proxy in front of Drill whose
+`/profiles.json` answers 503 for 12 seconds after the first query, so the
+cancel after a 5 second query timeout fails. It checks that the panel says
+so, that the plugin's background retry then cancels the query on Drill, and
+that the Grafana log records it. It needs Docker on the host too.
+
 ## Exposing the stack on the network
 
 To reach the stack from other machines, turn off anonymous Admin and set an
