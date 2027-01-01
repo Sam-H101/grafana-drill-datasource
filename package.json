@@ -81,7 +81,7 @@
     "@grafana/i18n": "13.4.1",
     "@grafana/runtime": "13.4.1",
     "@grafana/schema": "13.4.1",
-    "@grafana/ui": "13.4.1",
+    "@grafana/ui": "100.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
